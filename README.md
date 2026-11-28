@@ -407,25 +407,52 @@ Estado actual del código; conviene tenerlo presente durante la demo:
 
 ## 12. Arquitectura en la nube (diseño)
 
-> Esta capa está diseñada pero **todavía no implementada**. No es necesaria para levantar el proyecto en local.
+> **Estado:** implementada parcialmente con Terraform (carpeta [`terraform/`](./terraform)). Desplegadas en AWS: la cola de avisos, su DLQ, la Lambda con su trigger SQS y el API Gateway del webhook. Pendiente: que `ms-inventario` y `ms-ordenes` sean alcanzables desde la Lambda, y el resto de la capa (VPC, EC2 de Swarm, RDS, rutas JWT). No es necesaria para levantar el proyecto en local.
 
 ```
-Comercio / Operario ──► API Gateway (JWT Authorizer) ──► ms-auth / ms-ordenes / ms-picking-service   (síncrono)
+Comercio / Operario ──► API Gateway (JWT Authorizer) ──► ms-auth / ms-ordenes / ms-picking-service   (síncrono, pendiente)
 Canal externo (webhook) ──► API Gateway ──► Amazon SQS ──► AWS Lambda
                                                  │
-                                                 ├─ 1. reserva stock ──► ms-inventario
-                                                 │      (sin stock → confirma mensaje, no reintenta)
-                                                 └─ 2. crea orden/dedup ──► ms-ordenes (solo si hubo stock)
+                                                 ├─ 1. reserva stock ──► ms-inventario   POST /inventario/reservar
+                                                 │      (409 sin stock → confirma mensaje, no reintenta)
+                                                 ├─ 2. crea orden ──► ms-ordenes   POST /ordenes
+                                                 │      (409 ya existe → confirma, no duplica)
+                                                 │      (error técnico → compensa con DELETE /inventario/reservas/{ordenId})
                                                  │
-                                                 ▼ (solo fallos técnicos)
+                                                 ▼ (solo fallos técnicos, tras 3 reintentos)
                                                 DLQ
 ```
 
-- **API Gateway:** HTTP API con JWT Authorizer. Detalle de rutas en [`apigateway/routes.md`](./apigateway/routes.md).
+- **API Gateway (webhook):** HTTP API con la ruta `POST /webhook/ventas`, integrada directamente con SQS. Sin JWT: la validación de firma del canal externo está pendiente. Detalle de rutas en [`apigateway/routes.md`](./apigateway/routes.md).
 - **Amazon SQS:**
-  - `bodeganube-avisos-venta` recibe los avisos de venta del webhook.
+  - `bodeganube-avisos-venta` recibe los avisos de venta del webhook. Visibilidad de 180 s (6 veces el timeout de la Lambda) y `maxReceiveCount` de 3.
   - `bodeganube-avisos-venta-dlq` recibe solo los mensajes que agotaron sus reintentos por un fallo técnico. La falta de stock es un resultado de negocio y no usa la DLQ.
-- **AWS Lambda:** [`lambda-bodeganube-webhook`](https://github.com/BodegaNube-Java/lambda-bodeganube-webhook) orquesta la reserva de stock y la creación de la orden.
+- **AWS Lambda:** [`lambda-bodeganube-webhook`](https://github.com/BodegaNube-Java/lambda-bodeganube-webhook) orquesta la reserva de stock y la creación de la orden. Usa `ReportBatchItemFailures`, así que solo reintenta los mensajes con fallo técnico. Sus URLs de servicios vienen de `terraform/terraform.tfvars`.
+
+### Terraform
+
+| Archivo | Contenido |
+|---|---|
+| `versions.tf` | Provider de AWS (`~> 5.0`) y región `us-east-1` |
+| `variables.tf` | Variables: rol de Academy, ruta del JAR, URLs de inventario y órdenes, timeouts y reintentos |
+| `messaging.tf` | Colas SQS y DLQ con su `redrive_policy` |
+| `lambda.tf` | Lambda `java21` y trigger SQS |
+| `api.tf` | API Gateway HTTP, integración SQS y ruta `POST /webhook/ventas` |
+| `outputs.tf` | URLs de las colas, nombre de la Lambda y URL del webhook |
+
+**Uso:**
+
+```bash
+cd terraform
+cp terraform.tfvars.example terraform.tfvars   # completa las URLs
+terraform init
+terraform plan
+terraform apply
+```
+
+Requiere credenciales de AWS Academy configuradas y el JAR de la Lambda generado con `mvn clean package` en `lambda-bodeganube-webhook/target/`. El archivo `terraform.tfstate` queda local y no se versiona, porque puede contener datos sensibles. El siguiente paso es moverlo a un backend remoto en S3.
+
+### Documentación relacionada
 
 ### Documentación relacionada
 
