@@ -37,3 +37,7 @@ variable "max_reintentos_sqs" {
   type        = number
   default     = 3
 }
+
+variable "ms_picking_url" {
+  type = string
+}

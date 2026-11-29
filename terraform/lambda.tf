@@ -16,6 +16,7 @@ resource "aws_lambda_function" "webhook" {
     variables = {
       MS_INVENTARIO_URL = var.ms_inventario_url
       MS_ORDENES_URL    = var.ms_ordenes_url
+      MS_PICKING_URL    = var.ms_picking_url
     }
   }
 }

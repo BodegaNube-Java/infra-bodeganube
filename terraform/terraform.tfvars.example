@@ -3,3 +3,4 @@
 
 ms_inventario_url = "http://<ip-o-host-de-ms-inventario>:8083"
 ms_ordenes_url    = "http://<ip-o-host-de-ms-ordenes>:8082"
+ms_picking_url    = "http://<ip-o-host-de-ms-picking>:8084"
