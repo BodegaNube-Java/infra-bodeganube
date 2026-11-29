@@ -1,0 +1,144 @@
+name: Terraform (validar, planificar y aplicar)
+
+# plan: en cada PR y push que toque terraform/.
+# apply: solo en push a main, después de un plan exitoso, con el entorno "production"
+# (requiere aprobación si el entorno la tiene configurada).
+
+on:
+  pull_request:
+    paths: ["terraform/**", ".github/workflows/terraform.yml"]
+  push:
+    branches: [main]
+    paths: ["terraform/**", ".github/workflows/terraform.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: terraform-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: fmt, validate y plan
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: infra-bodeganube/terraform
+    steps:
+      - name: Descargar infra
+        uses: actions/checkout@v4
+        with:
+          path: infra-bodeganube
+
+      # El plan necesita el JAR de la Lambda, porque Terraform calcula su hash.
+      # Si el repo de la Lambda es privado, crear el secret LAMBDA_REPO_TOKEN (PAT de solo lectura).
+      - name: Descargar Lambda
+        uses: actions/checkout@v4
+        with:
+          repository: BodegaNube-Java/lambda-bodeganube-webhook
+          path: lambda-bodeganube-webhook
+          token: ${{ secrets.LAMBDA_REPO_TOKEN || github.token }}
+
+      - name: Configurar Java 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+
+      - name: Compilar JAR de la Lambda
+        working-directory: lambda-bodeganube-webhook
+        run: mvn -B clean package -DskipTests
+
+      - name: Configurar Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.9.8"
+
+      - name: Formato
+        run: terraform fmt -check -recursive
+
+      - name: Validar
+        run: |
+          terraform init -backend=false -input=false
+          terraform validate
+
+      - name: Plan
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          AWS_SESSION_TOKEN: ${{ secrets.AWS_SESSION_TOKEN }}
+          AWS_REGION: us-east-1
+          TF_VAR_ms_inventario_url: ${{ secrets.MS_INVENTARIO_URL }}
+          TF_VAR_ms_ordenes_url: ${{ secrets.MS_ORDENES_URL }}
+          TF_VAR_ms_picking_url: ${{ secrets.MS_PICKING_URL }}
+          TF_VAR_lambda_jar_path: ${{ github.workspace }}/lambda-bodeganube-webhook/target/lambda-bodeganube-webhook.jar
+        run: |
+          terraform init -input=false \
+            -backend-config="bucket=${{ secrets.TF_STATE_BUCKET }}" \
+            -backend-config="key=bodeganube/terraform.tfstate" \
+            -backend-config="region=us-east-1"
+          terraform plan -input=false -no-color -out=tfplan
+
+      - name: Guardar plan
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@v4
+        with:
+          name: tfplan
+          path: infra-bodeganube/terraform/tfplan
+
+  apply:
+    name: apply en main
+    needs: plan
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production
+    defaults:
+      run:
+        working-directory: infra-bodeganube/terraform
+    steps:
+      - name: Descargar infra
+        uses: actions/checkout@v4
+        with:
+          path: infra-bodeganube
+
+      - name: Descargar Lambda
+        uses: actions/checkout@v4
+        with:
+          repository: BodegaNube-Java/lambda-bodeganube-webhook
+          path: lambda-bodeganube-webhook
+          token: ${{ secrets.LAMBDA_REPO_TOKEN || github.token }}
+
+      - name: Configurar Java 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+
+      - name: Compilar JAR de la Lambda
+        working-directory: lambda-bodeganube-webhook
+        run: mvn -B clean package -DskipTests
+
+      - name: Configurar Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.9.8"
+
+      - name: Aplicar
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          AWS_SESSION_TOKEN: ${{ secrets.AWS_SESSION_TOKEN }}
+          AWS_REGION: us-east-1
+          TF_VAR_ms_inventario_url: ${{ secrets.MS_INVENTARIO_URL }}
+          TF_VAR_ms_ordenes_url: ${{ secrets.MS_ORDENES_URL }}
+          TF_VAR_ms_picking_url: ${{ secrets.MS_PICKING_URL }}
+          TF_VAR_lambda_jar_path: ${{ github.workspace }}/lambda-bodeganube-webhook/target/lambda-bodeganube-webhook.jar
+        run: |
+          terraform init -input=false \
+            -backend-config="bucket=${{ secrets.TF_STATE_BUCKET }}" \
+            -backend-config="key=bodeganube/terraform.tfstate" \
+            -backend-config="region=us-east-1"
+          terraform apply -input=false -auto-approve

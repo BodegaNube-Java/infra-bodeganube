@@ -459,3 +459,57 @@ Requiere credenciales de AWS Academy configuradas y el JAR de la Lambda generado
 
 - Diagrama de arquitectura: [`docs/diagrama/BodegaNube_Arquitectura.puml`](https://github.com/BodegaNube-Java/docs/blob/main/diagrama/BodegaNube_Arquitectura.puml)
 - README y `openapi.yaml` de cada microservicio, en sus repositorios.
+
+## 13. Infraestructura como código en CI/CD
+
+El workflow [`.github/workflows/terraform.yml`](./.github/workflows/terraform.yml) valida y aplica la infraestructura:
+
+- **En cada PR y push que toque `terraform/`:** `terraform fmt -check`, `terraform validate` y `terraform plan`. El plan se guarda como artefacto.
+- **En push a `main`:** `terraform apply` en el entorno `production`, después del plan.
+
+El plan y el apply necesitan el JAR de la Lambda, así que el workflow clona `lambda-bodeganube-webhook` y lo compila con Maven antes de correr Terraform.
+
+### Preparación única
+
+1. **Bucket de estado.** Crear un bucket S3 en `us-east-1` (por ejemplo `bodeganube-tfstate-<cuenta>`), con versionado activado. Ese bucket guarda el estado remoto.
+
+2. **Migrar el estado local.** Si ya desplegaste desde tu computador, el estado está en `terraform/terraform.tfstate`. Para moverlo al bucket:
+
+   ```bash
+   cd terraform
+   terraform init -migrate-state \
+     -backend-config="bucket=<nombre-del-bucket>" \
+     -backend-config="key=bodeganube/terraform.tfstate" \
+     -backend-config="region=us-east-1"
+   ```
+
+   Después de esto, el estado local ya no se debe usar.
+
+3. **Secrets del repositorio** (Settings → Secrets and variables → Actions):
+
+   | Secret | Contenido |
+   |---|---|
+   | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` | Credenciales del Learner Lab. El `AWS_SESSION_TOKEN` cambia en cada sesión, así que hay que actualizarlo. |
+   | `TF_STATE_BUCKET` | Nombre del bucket del paso 1. |
+   | `MS_INVENTARIO_URL`, `MS_ORDENES_URL`, `MS_PICKING_URL` | URLs de los microservicios, con el mismo formato de `terraform.tfvars.example`. |
+   | `LAMBDA_REPO_TOKEN` | Opcional. PAT de solo lectura, solo si el repo de la Lambda es privado. |
+
+4. **Entorno `production`** (Settings → Environments). Se puede agregar revisión manual antes del apply.
+
+### Prueba end-to-end
+
+`scripts/e2e.sh` recorre el flujo completo: webhook, orden en `ms-ordenes`, notificación a picking, deduplicación al reenviar el mismo aviso y DLQ vacía.
+
+```bash
+WEBHOOK_URL=$(terraform output -raw webhook_ventas_url) \
+MS_ORDENES_URL=http://<host>:8082 \
+MS_PICKING_URL=http://<host>:8084 \
+PRODUCTO_ID=<uuid-de-un-producto-con-stock> \
+../scripts/e2e.sh
+```
+
+### Brechas declaradas
+
+- **Autorización del API Gateway (IE12).** La ruta `POST /webhook/ventas` no valida firma del canal externo ni JWT. Las rutas protegidas de `apigateway/routes.md` están planificadas y no existen en Terraform.
+- **Servicios expuestos.** Los puertos 8081 a 8084 quedan accesibles directamente en la EC2 (`compose.yml`), sin autenticación.
+- **Lambda fuera de VPC.** Se ejecuta con acceso público a los servicios de la EC2.
