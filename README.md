@@ -1,4 +1,4 @@
-# BodegaNube — Guía para levantar el proyecto completo
+# BodegaNube: guía para levantar el proyecto completo
 
 BodegaNube es una plataforma de gestión de pedidos para bodegas, construida con 4 microservicios Spring Boot. Cada uno vive en su propio repositorio y tiene su propia base de datos.
 
@@ -21,7 +21,7 @@ Esta guía explica cómo levantar **todo el ecosistema en local** desde cero: cl
 9. [Detener el proyecto](#9-detener-el-proyecto)
 10. [Problemas frecuentes](#10-problemas-frecuentes)
 11. [Limitaciones conocidas](#11-limitaciones-conocidas)
-12. [Arquitectura en la nube (diseño)](#12-arquitectura-en-la-nube-diseño)
+12. [Arquitectura en la nube](#12-arquitectura-en-la-nube)
 
 ---
 
@@ -34,13 +34,15 @@ Esta guía explica cómo levantar **todo el ecosistema en local** desde cero: cl
 | Inventario | [`ms-inventario`](https://github.com/BodegaNube-Java/ms-inventario) | **8083** | PostgreSQL `inventario_db` | **5435** | `inventario-db` |
 | Picking y despacho | [`ms-picking-service`](https://github.com/BodegaNube-Java/ms-picking-service) | **8084** | MongoDB | **27017** | `picking-db` |
 
-Comunicación entre servicios (lo que existe hoy en el código):
+Todas las APIs usan el prefijo de versión `/api/v1`, por ejemplo `/api/v1/inventario/reservar`.
+
+Comunicación entre servicios en local:
 
 ```
-ms-ordenes ──POST /inventario/reservar──► ms-inventario
+ms-ordenes ──POST /api/v1/inventario/reservar──► ms-inventario
 ```
 
-El resto de los servicios funciona de forma independiente.
+En la nube, la orquestación completa (reservar stock, crear orden y notificar a picking) la hace la Lambda. Ver la [sección 12](#12-arquitectura-en-la-nube).
 
 Todos los servicios usan **Java 21**, **Spring Boot 4.1.1** y **Maven** (con el wrapper `mvnw` incluido).
 
@@ -57,7 +59,7 @@ Todos los servicios usan **Java 21**, **Spring Boot 4.1.1** y **Maven** (con el 
 
 - No necesitas instalar Maven: cada repositorio trae `mvnw` (Linux/macOS/Git Bash) y `mvnw.cmd` (Windows).
 - Docker Desktop debe estar **abierto** antes de seguir.
-- Los puertos **8081–8084**, **5432**, **5434**, **5435** y **27017** deben estar libres. Si tienes un PostgreSQL instalado localmente usando el 5432, detenlo primero.
+- Los puertos **8081–8084**, **5432**, **5434**, **5435** y **27017** deben estar libres. Si tienes un PostgreSQL instalado localmente usando el 5432, deténlo primero.
 
 ---
 
@@ -162,7 +164,7 @@ docker compose up -d
 cd ..
 ```
 
-Este contenedor ejecuta `init-db.sql` en el primer arranque y crea la base `ordenes_db`.
+Al arrancar, ms-ordenes aplica sus migraciones con Flyway (`src/main/resources/db/migration`) y crea las tablas en `ordenes_db`.
 
 ### 5.4 MongoDB de ms-picking-service (puerto 27017)
 
@@ -240,10 +242,10 @@ Cada servicio está listo cuando la consola muestra `Started ...Application in X
 
 ```bash
 ./mvnw clean package -DskipTests
-java -jar target/<artifactId>-0.0.1-SNAPSHOT.jar
+java -jar target/<artifactId>-1.0.0.jar
 ```
 
-Por ejemplo: `target/ms-auth-0.0.1-SNAPSHOT.jar`. Se usa `-DskipTests` porque el test `contextLoads` necesita la base de datos levantada.
+Por ejemplo: `target/ms-auth-1.0.0.jar`. Se usa `-DskipTests` porque el test `contextLoads` necesita la base de datos levantada.
 
 ---
 
@@ -269,7 +271,7 @@ Este recorrido usa los 4 servicios en el orden de un pedido real. Guarda los val
 ### 8.1 Registrar un usuario (ms-auth)
 
 ```bash
-curl -X POST http://localhost:8081/auth/registro \
+curl -X POST http://localhost:8081/api/v1/auth/registro \
   -H "Content-Type: application/json" \
   -d '{"email":"comercio@bodeganube.cl","password":"Password123"}'
 ```
@@ -279,7 +281,7 @@ Respuesta `201` con el `id`, el rol `COMERCIO` y el `comercioId`. **Guarda el `c
 ### 8.2 Iniciar sesión (ms-auth)
 
 ```bash
-curl -X POST http://localhost:8081/auth/login \
+curl -X POST http://localhost:8081/api/v1/auth/login \
   -H "Content-Type: application/json" \
   -d '{"email":"comercio@bodeganube.cl","password":"Password123"}'
 ```
@@ -287,32 +289,32 @@ curl -X POST http://localhost:8081/auth/login \
 Respuesta `200` con el `token`. **Guárdalo como `TOKEN`.**
 
 ```bash
-curl http://localhost:8081/auth/me -H "Authorization: Bearer TOKEN"
+curl http://localhost:8081/api/v1/auth/me -H "Authorization: Bearer TOKEN"
 ```
 
 ### 8.3 Crear un producto con stock (ms-inventario)
 
 ```bash
-curl -X POST http://localhost:8083/catalogo/productos \
+curl -X POST http://localhost:8083/api/v1/catalogo/productos \
   -H "Content-Type: application/json" \
-  -d '{"sku":"SKU-001","nombre":"Polera negra M","descripcion":"Algodon","precio":9990,"cantidadInicial":10}'
+  -d '{"sku":"SKU-001","nombre":"Polera negra M","descripcion":"Algodón","precio":9990,"cantidadInicial":10}'
 ```
 
 Respuesta `201` con el `id` del producto. **Guárdalo como `PRODUCTO_ID`.**
 
 ```bash
-curl http://localhost:8083/catalogo            # lista productos activos
+curl http://localhost:8083/api/v1/catalogo            # lista productos activos
 ```
 
 ### 8.4 Crear una orden (ms-ordenes → ms-inventario)
 
 ```bash
-curl -X POST http://localhost:8082/ordenes \
+curl -X POST http://localhost:8082/api/v1/ordenes \
   -H "Content-Type: application/json" \
   -d '{"codigoPedido":"PED-1001","comercioId":"COMERCIO_ID","items":[{"productoId":"PRODUCTO_ID","cantidad":2}]}'
 ```
 
-ms-ordenes guarda la orden y llama a `POST /inventario/reservar`:
+ms-ordenes guarda la orden y llama a `POST /api/v1/inventario/reservar`:
 - **Con stock:** responde `201` y la orden queda en `LISTA_PARA_PICKING`.
 - **Sin stock:** responde `201` y la orden queda en `PENDIENTE_STOCK`.
 
@@ -321,30 +323,29 @@ ms-ordenes guarda la orden y llama a `POST /inventario/reservar`:
 Comprueba que el stock quedó reservado (`cantidadDisponible` 8 y `cantidadReservada` 2):
 
 ```bash
-curl http://localhost:8083/inventario/PRODUCTO_ID
-curl http://localhost:8082/ordenes/disponibles
+curl http://localhost:8083/api/v1/inventario/PRODUCTO_ID
 ```
 
 ### 8.5 Registrar la orden en picking (ms-picking-service)
 
-ms-ordenes **todavía no avisa** a picking, así que este paso se hace a mano:
+En local, ms-ordenes **no avisa** a picking, así que este paso se hace a mano. (En la nube lo hace la Lambda; ver sección 12.)
 
 ```bash
-curl -X POST http://localhost:8084/v1/picking/ordenes \
+curl -X POST http://localhost:8084/api/v1/picking/ordenes \
   -H "Content-Type: application/json" \
   -d '{"ordenId":"ORDEN_ID","comercioId":"COMERCIO_ID"}'
 
-curl http://localhost:8084/v1/picking/ordenes     # la orden aparece como DISPONIBLE
+curl http://localhost:8084/api/v1/picking/ordenes     # la orden aparece como DISPONIBLE
 ```
 
 ### 8.6 Despachar y descontar stock
 
 ```bash
 # Registra el despacho y genera el número de seguimiento (BN-XXXXXXXX)
-curl -X POST http://localhost:8084/v1/picking/ordenes/ORDEN_ID/despacho
+curl -X POST http://localhost:8084/api/v1/picking/ordenes/ORDEN_ID/despacho
 
 # Confirma el descuento definitivo del stock reservado
-curl -X PATCH http://localhost:8083/inventario/PRODUCTO_ID/descuento \
+curl -X PATCH http://localhost:8083/api/v1/inventario/PRODUCTO_ID/descuento \
   -H "Content-Type: application/json" \
   -d '{"ordenId":"ORDEN_ID"}'
 ```
@@ -353,9 +354,9 @@ curl -X PATCH http://localhost:8083/inventario/PRODUCTO_ID/descuento \
 
 | Servicio | Método y ruta | Uso |
 |---|---|---|
-| ms-inventario | `PUT /catalogo/productos/{id}` | Actualizar nombre, descripción y precio |
-| ms-inventario | `DELETE /catalogo/productos/{id}` | Desactivar un producto (borrado lógico) |
-| ms-inventario | `DELETE /inventario/reservas/{ordenId}` | Liberar el stock reservado de una orden |
+| ms-inventario | `PUT /api/v1/catalogo/productos/{id}` | Actualizar nombre, descripción y precio |
+| ms-inventario | `DELETE /api/v1/catalogo/productos/{id}` | Desactivar un producto (borrado lógico) |
+| ms-inventario | `DELETE /api/v1/inventario/reservas/{ordenId}` | Liberar el stock reservado de una orden |
 
 ---
 
@@ -383,12 +384,12 @@ Para volver a levantar MongoDB más tarde, usa `docker start picking-db`.
 |---|---|---|
 | `password authentication failed for user "postgres"` | La contraseña del `.env` no coincide con la que usa la aplicación, o el volumen se creó con otra contraseña | Revisa el paso 4.2. Si cambiaste la contraseña, recrea la BD con `docker compose down -v` y `docker compose up -d` |
 | `Connection refused` al puerto 5432, 5434 o 5435 | La BD no está levantada o sigue iniciando | `docker ps` y espera a que aparezca `(healthy)` |
-| `port is already allocated` al levantar una BD | Otro contenedor o un PostgreSQL local ocupa ese puerto | `docker ps` para ver quién lo usa y detenlo. Si un PostgreSQL instalado en Windows ocupa el 5432, detén su servicio |
+| `port is already allocated` al levantar una BD | Otro contenedor o un PostgreSQL local ocupa ese puerto | `docker ps` para ver quién lo usa y deténlo. Si un PostgreSQL instalado en Windows ocupa el 5432, detén su servicio |
 | `Port 808X was already in use` | Ese microservicio ya está corriendo en otra terminal | Ciérralo o mata el proceso que usa el puerto |
 | ms-ordenes responde un error de comunicación con inventario | ms-inventario no está arriba, o el `productoId` no existe o no es un UUID | Levanta ms-inventario primero y usa un `PRODUCTO_ID` real |
+| `Schema validation: missing table [...]` al arrancar ms-ordenes | Flyway no aplicó las migraciones, normalmente porque falta la dependencia `spring-boot-flyway` en el `pom.xml` | Revisa que el `pom.xml` incluya `flyway-core`, `flyway-database-postgresql` y `spring-boot-flyway` |
 | ms-picking-service no conecta a MongoDB | Falta `MONGODB_URI` o el contenedor `picking-db` está detenido | Exporta la variable (paso 6) y ejecuta `docker start picking-db` |
 | Los datos de picking no aparecen en `picking_db` | Spring Boot 4 puede ignorar la propiedad antigua `spring.data.mongodb.uri` y conectarse a la base por defecto `test` | Revisa la base `test` en MongoDB. Si es el caso, ms-picking debe usar `spring.mongodb.uri` |
-| Las órdenes desaparecen al reiniciar ms-ordenes | ms-ordenes usa `ddl-auto=create-drop` | Es el comportamiento actual (ver la sección 11) |
 | `mvnw: Permission denied` (Linux/macOS) | El archivo no tiene permiso de ejecución | `chmod +x mvnw` |
 | `release version 21 not supported` | Maven está usando un JDK distinto de 21 | Configura `JAVA_HOME` con el JDK 21 |
 
@@ -398,43 +399,45 @@ Para volver a levantar MongoDB más tarde, usa `docker start picking-db`.
 
 Estado actual del código; conviene tenerlo presente durante la demo:
 
-- **ms-ordenes no notifica a ms-picking-service.** Las órdenes con stock deben registrarse en picking a mano (paso 8.5).
-- **ms-ordenes usa `ddl-auto=create-drop`.** Sus tablas se borran cada vez que se reinicia el servicio.
+- **En local, ms-ordenes no notifica a ms-picking-service.** Las órdenes con stock deben registrarse en picking a mano (paso 8.5). En la nube, esa notificación la hace la Lambda.
 - **Solo ms-auth tiene Spring Security.** Los demás servicios no validan el JWT; en el diseño, esa validación la hará el API Gateway.
 - **El `compose.yml` de este repositorio aún no sirve para levantar todo junto.** No pasa variables de entorno a los servicios, y ms-auth y ms-inventario apuntan a `127.0.0.1`, una dirección que no funciona dentro de un contenedor. Mientras no se ajuste, usa el procedimiento de esta guía.
 
 ---
 
-## 12. Arquitectura en la nube (diseño)
+## 12. Arquitectura en la nube
 
-> **Estado:** implementada parcialmente con Terraform (carpeta [`terraform/`](./terraform)). Desplegadas en AWS: la cola de avisos, su DLQ, la Lambda con su trigger SQS y el API Gateway del webhook. Pendiente: que `ms-inventario` y `ms-ordenes` sean alcanzables desde la Lambda, y el resto de la capa (VPC, EC2 de Swarm, RDS, rutas JWT). No es necesaria para levantar el proyecto en local.
+> **Estado:** desplegada en AWS con Terraform (carpeta [`terraform/`](./terraform)): la cola de avisos y su DLQ, la Lambda con su trigger SQS, el API Gateway del webhook, y los servicios `ms-ordenes`, `ms-inventario` y `ms-picking-service` en Docker Swarm sobre una EC2. Pendiente: VPC dedicada, RDS, la validación de firma del canal externo, el mapeo SKU→UUID y las rutas JWT del API Gateway.
 
 ```
-Comercio / Operario ──► API Gateway (JWT Authorizer) ──► ms-auth / ms-ordenes / ms-picking-service   (síncrono, pendiente)
-Canal externo (webhook) ──► API Gateway ──► Amazon SQS ──► AWS Lambda
-                                                 │
-                                                 ├─ 1. reserva stock ──► ms-inventario   POST /inventario/reservar
-                                                 │      (409 sin stock → confirma mensaje, no reintenta)
-                                                 ├─ 2. crea orden ──► ms-ordenes   POST /ordenes
-                                                 │      (409 ya existe → confirma, no duplica)
-                                                 │      (error técnico → compensa con DELETE /inventario/reservas/{ordenId})
-                                                 │
-                                                 ▼ (solo fallos técnicos, tras 3 reintentos)
-                                                DLQ
+Canal externo (webhook) ──► API Gateway (POST /webhook/ventas) ──► Amazon SQS ──► AWS Lambda
+                                                                        │
+                                                                        ├─ 1. reserva stock ──► ms-inventario   POST /api/v1/inventario/reservar
+                                                                        │      (409 sin stock → confirma mensaje, no reintenta)
+                                                                        ├─ 2. crea orden ──► ms-ordenes   POST /api/v1/ordenes
+                                                                        │      (409 ya existe → confirma, no duplica)
+                                                                        │      (error técnico → compensa con DELETE /api/v1/inventario/reservas/{ordenId})
+                                                                        ├─ 3. notifica picking ──► ms-picking   POST /api/v1/picking/ordenes
+                                                                        │      (409 ya existe → confirma, no duplica)
+                                                                        │
+                                                                        ▼ (solo fallos técnicos, tras 3 reintentos)
+                                                                       DLQ
+
+Comercio / Operario ──► API Gateway (JWT Authorizer, pendiente) ──► ms-auth / ms-ordenes / ms-picking-service   (síncrono, pendiente)
 ```
 
-- **API Gateway (webhook):** HTTP API con la ruta `POST /webhook/ventas`, integrada directamente con SQS. Sin JWT: la validación de firma del canal externo está pendiente. Detalle de rutas en [`apigateway/routes.md`](./apigateway/routes.md).
+- **API Gateway (webhook):** HTTP API con la ruta `POST /webhook/ventas`, integrada directamente con SQS. Sin JWT: la validación de firma del canal externo está pendiente.
 - **Amazon SQS:**
   - `bodeganube-avisos-venta` recibe los avisos de venta del webhook. Visibilidad de 180 s (6 veces el timeout de la Lambda) y `maxReceiveCount` de 3.
   - `bodeganube-avisos-venta-dlq` recibe solo los mensajes que agotaron sus reintentos por un fallo técnico. La falta de stock es un resultado de negocio y no usa la DLQ.
-- **AWS Lambda:** [`lambda-bodeganube-webhook`](https://github.com/BodegaNube-Java/lambda-bodeganube-webhook) orquesta la reserva de stock y la creación de la orden. Usa `ReportBatchItemFailures`, así que solo reintenta los mensajes con fallo técnico. Sus URLs de servicios vienen de `terraform/terraform.tfvars`.
+- **AWS Lambda:** [`lambda-bodeganube-webhook`](https://github.com/BodegaNube-Java/lambda-bodeganube-webhook) orquesta la reserva de stock, la creación de la orden y la notificación a picking. Usa `ReportBatchItemFailures`, así que solo reintenta los mensajes con fallo técnico. Sus URLs de servicios vienen de `terraform/terraform.tfvars`.
 
 ### Terraform
 
 | Archivo | Contenido |
 |---|---|
 | `versions.tf` | Provider de AWS (`~> 5.0`) y región `us-east-1` |
-| `variables.tf` | Variables: rol de Academy, ruta del JAR, URLs de inventario y órdenes, timeouts y reintentos |
+| `variables.tf` | Variables: rol de Academy, ruta del JAR, URLs de inventario, órdenes y picking, timeouts y reintentos |
 | `messaging.tf` | Colas SQS y DLQ con su `redrive_policy` |
 | `lambda.tf` | Lambda `java21` y trigger SQS |
 | `api.tf` | API Gateway HTTP, integración SQS y ruta `POST /webhook/ventas` |
@@ -451,8 +454,6 @@ terraform apply
 ```
 
 Requiere credenciales de AWS Academy configuradas y el JAR de la Lambda generado con `mvn clean package` en `lambda-bodeganube-webhook/target/`. El archivo `terraform.tfstate` queda local y no se versiona, porque puede contener datos sensibles. El siguiente paso es moverlo a un backend remoto en S3.
-
-### Documentación relacionada
 
 ### Documentación relacionada
 
