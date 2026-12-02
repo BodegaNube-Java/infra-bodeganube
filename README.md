@@ -6,6 +6,32 @@ Esta guía explica cómo levantar **todo el ecosistema en local** desde cero: cl
 
 > Si solo necesitas un microservicio, revisa el README de ese repositorio.
 
+## Inicio rápido: todo con Docker Compose
+
+Con Docker Desktop abierto y los 5 repositorios clonados en la **misma carpeta** (ver [sección 3](#3-clonar-los-repositorios)):
+
+```bash
+cd infra-bodeganube
+docker compose up -d --build     # construye las 4 imágenes y levanta 8 contenedores
+docker compose ps                # esperar a que los 8 queden "healthy" (1-2 min)
+```
+
+| Contenedor | Rol | Puerto en tu PC |
+|---|---|---|
+| `ms-auth` | Autenticación | 8081 |
+| `ms-ordenes` | Órdenes | 8082 |
+| `ms-inventario` | Inventario | 8083 |
+| `ms-picking` | Picking y despacho | 8084 |
+| `auth-db`, `ordenes-db`, `inventario-db` | PostgreSQL 16 (una base por servicio) | no expuesto |
+| `picking-db` | MongoDB 7 | no expuesto |
+
+- No hace falta `.env`: el compose trae valores de desarrollo. Para cambiarlos, copiar `.env.example` a `.env`.
+- Las bases de datos no publican puertos, así que no chocan con un PostgreSQL o MongoDB instalado en tu PC.
+- Verificar: `curl http://localhost:8081/actuator/health` (y 8082, 8083, 8084). Luego seguir la [sección 8](#8-probar-el-flujo-completo).
+- Detener: `docker compose down` (conserva datos) o `docker compose down -v` (borra datos).
+
+Los pasos 4 a 6 de esta guía (bases y servicios por separado con `mvnw`) siguen sirviendo para desarrollar un servicio con el IDE.
+
 ---
 
 ## Índice
@@ -401,7 +427,7 @@ Estado actual del código; conviene tenerlo presente durante la demo:
 
 - **En local, ms-ordenes no notifica a ms-picking-service.** Las órdenes con stock deben registrarse en picking a mano (paso 8.5). En la nube, esa notificación la hace la Lambda.
 - **Solo ms-auth tiene Spring Security.** Los demás servicios no validan el JWT; en el diseño, esa validación la hará el API Gateway.
-- **El `compose.yml` de este repositorio aún no sirve para levantar todo junto.** No pasa variables de entorno a los servicios, y ms-auth y ms-inventario apuntan a `127.0.0.1`, una dirección que no funciona dentro de un contenedor. Mientras no se ajuste, usa el procedimiento de esta guía.
+- **`compose.yml` es solo para uso local.** Levanta los 4 servicios con sus bases (ver "Inicio rápido"). En la nube se usa el `docker-stack.yml` de cada microservicio en Docker Swarm.
 
 ---
 
@@ -511,5 +537,5 @@ PRODUCTO_ID=<uuid-de-un-producto-con-stock> \
 ### Brechas declaradas
 
 - **Autorización del API Gateway (IE12).** La ruta `POST /webhook/ventas` no valida firma del canal externo ni JWT. Las rutas protegidas de `apigateway/routes.md` están planificadas y no existen en Terraform.
-- **Servicios expuestos.** Los puertos 8081 a 8084 quedan accesibles directamente en la EC2 (`compose.yml`), sin autenticación.
+- **Servicios expuestos.** Los puertos 8081 a 8084 quedan accesibles directamente en la EC2 (puertos publicados por los stacks de Swarm), sin autenticación.
 - **Lambda fuera de VPC.** Se ejecuta con acceso público a los servicios de la EC2.

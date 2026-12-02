@@ -1,49 +1,138 @@
+# Entorno LOCAL completo de BodegaNube: 4 microservicios + sus 4 bases de datos.
+#
+# Requisito: los repositorios clonados uno al lado del otro, por ejemplo:
+#   C:\Users\<usuario>\infra-bodeganube
+#   C:\Users\<usuario>\ms-auth
+#   C:\Users\<usuario>\ms-ordenes
+#   C:\Users\<usuario>\ms-inventario
+#   C:\Users\<usuario>\ms-picking-service
+# (si están en otra carpeta, define SERVICES_DIR en el archivo .env)
+#
+# Uso (desde la carpeta infra-bodeganube):
+#   docker compose up -d --build      construye las 4 imágenes y levanta todo
+#   docker compose ps                 los 8 contenedores deben quedar "healthy"
+#   docker compose down               detiene (los datos se conservan)
+#   docker compose down -v            detiene y BORRA los datos
+#
+# Este archivo es solo para desarrollo local. En la nube se usa Docker Swarm con el
+# docker-stack.yml de cada microservicio (secrets, réplicas y red overlay).
+
+name: bodeganube-local
+
+x-postgres: &postgres
+  image: postgres:16-alpine
+  restart: unless-stopped
+  environment: &postgres-env
+    POSTGRES_USER: ${DB_USER:-postgres}
+    POSTGRES_PASSWORD: ${DB_PASSWORD:-bodeganube-local}
+  networks: [backend]
+
+x-app: &app
+  restart: unless-stopped
+  networks: [backend]
+
 services:
-  postgres:
-    image: postgres:16
-    container_name: bodeganube-postgres
+  # ---------------- Bases de datos (una por microservicio) ----------------
+  auth-db:
+    <<: *postgres
     environment:
-      POSTGRES_USER: bodeganube
-      POSTGRES_PASSWORD: bodeganube
-    ports:
-      - "5432:5432"
-    volumes:
-      - ./postgres/init:/docker-entrypoint-initdb.d
+      <<: *postgres-env
+      POSTGRES_DB: auth_db
+    volumes: [auth-data:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d auth_db"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
 
-  mongo:
+  ordenes-db:
+    <<: *postgres
+    environment:
+      <<: *postgres-env
+      POSTGRES_DB: ms_ordenes
+    volumes: [ordenes-data:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d ms_ordenes"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  inventario-db:
+    <<: *postgres
+    environment:
+      <<: *postgres-env
+      POSTGRES_DB: inventario_db
+    volumes: [inventario-data:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d inventario_db"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  picking-db:
     image: mongo:7
-    container_name: bodeganube-mongo
-    ports:
-      - "27017:27017"
+    restart: unless-stopped
+    volumes: [picking-data:/data/db]
+    networks: [backend]
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
 
+  # ---------------- Microservicios ----------------
   ms-auth:
-    build: ../ms-auth
-    container_name: ms-auth
-    ports:
-      - "8081:8081"
+    <<: *app
+    build: ${SERVICES_DIR:-..}/ms-auth
+    image: ms-auth:local
+    ports: ["8081:8081"]
+    environment:
+      DB_URL: jdbc:postgresql://auth-db:5432/auth_db
+      DB_USER: ${DB_USER:-postgres}
+      DB_PASSWORD: ${DB_PASSWORD:-bodeganube-local}
+      JWT_SECRET: ${JWT_SECRET:-clave-local-de-desarrollo-solo-para-docker-compose-32+}
     depends_on:
-      - postgres
+      auth-db: { condition: service_healthy }
 
   ms-ordenes:
-    build: ../ms-ordenes
-    container_name: ms-ordenes
-    ports:
-      - "8082:8082"
+    <<: *app
+    build: ${SERVICES_DIR:-..}/ms-ordenes
+    image: ms-ordenes:local
+    ports: ["8082:8082"]
+    environment:
+      DB_URL: jdbc:postgresql://ordenes-db:5432/ms_ordenes
+      DB_USER: ${DB_USER:-postgres}
+      DB_PASSWORD: ${DB_PASSWORD:-bodeganube-local}
     depends_on:
-      - postgres
+      ordenes-db: { condition: service_healthy }
 
   ms-inventario:
-    build: ../ms-inventario
-    container_name: ms-inventario
-    ports:
-      - "8083:8083"
+    <<: *app
+    build: ${SERVICES_DIR:-..}/ms-inventario
+    image: ms-inventario:local
+    ports: ["8083:8083"]
+    environment:
+      DB_URL: jdbc:postgresql://inventario-db:5432/inventario_db
+      DB_USER: ${DB_USER:-postgres}
+      DB_PASSWORD: ${DB_PASSWORD:-bodeganube-local}
     depends_on:
-      - postgres
+      inventario-db: { condition: service_healthy }
 
-  ms-picking-service:
-    build: ../ms-picking-service
-    container_name: ms-picking-service
-    ports:
-      - "8084:8084"
+  ms-picking:
+    <<: *app
+    build: ${SERVICES_DIR:-..}/ms-picking-service
+    image: ms-picking-service:local
+    ports: ["8084:8084"]
+    environment:
+      MONGODB_URI: mongodb://picking-db:27017/ms_picking
     depends_on:
-      - mongo
+      picking-db: { condition: service_healthy }
+
+networks:
+  backend:
+
+volumes:
+  auth-data:
+  ordenes-data:
+  inventario-data:
+  picking-data:
