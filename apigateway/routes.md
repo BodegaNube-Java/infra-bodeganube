@@ -5,7 +5,7 @@ Estado real al momento de esta entrega. Solo la ruta del webhook está implement
 | Método | Ruta | Destino | Tipo | Autorización | Estado |
 |---|---|---|---|---|---|
 | POST | `/webhook/ventas` | Amazon SQS (`bodeganube-avisos-venta`) | Asíncrono | Ninguna. Validación de firma del canal externo pendiente | Implementada |
-| POST | `/api/v1/auth/login` | `ms-auth` | Síncrono | Ninguna | Planificada (ms-auth no está desplegado) |
+| POST | `/api/v1/auth/login` | `ms-auth` | Síncrono | Ninguna | Planificada (ms-auth ya está desplegado en la EC2; falta la ruta en el Gateway) |
 | GET | `/api/v1/ordenes/{id}` | `ms-ordenes` | Síncrono | JWT (rol `COMERCIO`) | Planificada |
 | GET | `/api/v1/catalogo` | `ms-inventario` | Síncrono | JWT (rol `OPERARIO`, `COMERCIO`) | Planificada |
 | GET | `/api/v1/picking/ordenes` | `ms-picking-service` | Síncrono | JWT (rol `OPERARIO`) | Planificada |

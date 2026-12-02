@@ -306,19 +306,30 @@ Respuesta `201` con el `id` del producto. **Guárdalo como `PRODUCTO_ID`.**
 curl http://localhost:8083/api/v1/catalogo            # lista productos activos
 ```
 
-### 8.4 Crear una orden (ms-ordenes → ms-inventario)
+### 8.4 Reservar stock y crear la orden (ms-inventario + ms-ordenes)
+
+En la nube estos dos pasos los hace la Lambda, con el **mismo `ordenId`** en la reserva y en la orden. ms-ordenes no llama a inventario, así que en local se hacen a mano. Genera un UUID para la orden (`uuidgen` en Git Bash o `[guid]::NewGuid()` en PowerShell) y **guárdalo como `ORDEN_ID`**.
+
+Reserva el stock:
+
+```bash
+curl -X POST http://localhost:8083/api/v1/inventario/reservar \
+  -H "Content-Type: application/json" \
+  -d '{"ordenId":"ORDEN_ID","items":[{"productoId":"PRODUCTO_ID","cantidad":2}]}'
+```
+
+- **`200`:** stock reservado. Repetir la llamada con el mismo `ordenId` no reserva dos veces.
+- **`409`:** sin stock suficiente. En ese caso no se crea la orden.
+
+Crea la orden con el mismo id:
 
 ```bash
 curl -X POST http://localhost:8082/api/v1/ordenes \
   -H "Content-Type: application/json" \
-  -d '{"codigoPedido":"PED-1001","comercioId":"COMERCIO_ID","items":[{"productoId":"PRODUCTO_ID","cantidad":2}]}'
+  -d '{"id":"ORDEN_ID","codigoPedido":"PED-1001","comercioId":"COMERCIO_ID","items":[{"productoId":"PRODUCTO_ID","cantidad":2}]}'
 ```
 
-ms-ordenes guarda la orden y llama a `POST /api/v1/inventario/reservar`:
-- **Con stock:** responde `201` y la orden queda en `LISTA_PARA_PICKING`.
-- **Sin stock:** responde `201` y la orden queda en `PENDIENTE_STOCK`.
-
-**Guarda el `id` de la orden como `ORDEN_ID`.**
+Responde `201` y la orden queda en `LISTA_PARA_PICKING`. Si se repite el mismo `codigoPedido` y `comercioId`, responde `200` con la orden existente. El campo `id` es opcional: sin él, ms-ordenes genera uno.
 
 Comprueba que el stock quedó reservado (`cantidadDisponible` 8 y `cantidadReservada` 2):
 
