@@ -433,7 +433,11 @@ Estado actual del código; conviene tenerlo presente durante la demo:
 
 ## 12. Arquitectura en la nube
 
-> **Estado:** desplegada en AWS con Terraform (carpeta [`terraform/`](./terraform)): la cola de avisos y su DLQ, la Lambda con su trigger SQS, el API Gateway del webhook, y los servicios `ms-ordenes`, `ms-inventario` y `ms-picking-service` en Docker Swarm sobre una EC2. Pendiente: VPC dedicada, RDS, la validación de firma del canal externo, el mapeo SKU→UUID y las rutas JWT del API Gateway.
+> **Estado:** desplegada en AWS. Con Terraform (carpeta [`terraform/`](./terraform)): la cola de avisos y su DLQ, la Lambda con su trigger SQS, el API Gateway del webhook y las rutas síncronas protegidas con JWT (Lambda authorizer). Con los pipelines de cada repo: los 4 microservicios en Docker Swarm sobre 2 EC2 (manager + worker). Pendiente: VPC dedicada, RDS, la validación de firma del canal externo y el mapeo SKU→UUID.
+
+![Arquitectura de BodegaNube](./diagrama/BodegaNube_Arquitectura.png)
+
+Fuente editable del diagrama: [`diagrama/BodegaNube_Arquitectura.drawio`](./diagrama/BodegaNube_Arquitectura.drawio) (draw.io).
 
 ```
 Canal externo (webhook) ──► API Gateway (POST /webhook/ventas) ──► Amazon SQS ──► AWS Lambda
@@ -449,10 +453,11 @@ Canal externo (webhook) ──► API Gateway (POST /webhook/ventas) ──► A
                                                                         ▼ (solo fallos técnicos, tras 3 reintentos)
                                                                        DLQ
 
-Comercio / Operario ──► API Gateway (JWT Authorizer, pendiente) ──► ms-auth / ms-ordenes / ms-picking-service   (síncrono, pendiente)
+Comercio / Operario ──► API Gateway ──► Lambda authorizer (valida el JWT con ms-auth y el rol por ruta) ──► ms-auth / ms-ordenes / ms-inventario / ms-picking-service
 ```
 
 - **API Gateway (webhook):** HTTP API con la ruta `POST /webhook/ventas`, integrada directamente con SQS. Sin JWT: la validación de firma del canal externo está pendiente.
+- **API Gateway (rutas síncronas):** proxy HTTP hacia los microservicios, protegido por un Lambda authorizer que valida el token con `GET /api/v1/auth/me` y el rol permitido por ruta. Detalle en [`apigateway/routes.md`](./apigateway/routes.md).
 - **Amazon SQS:**
   - `bodeganube-avisos-venta` recibe los avisos de venta del webhook. Visibilidad de 180 s (6 veces el timeout de la Lambda) y `maxReceiveCount` de 3.
   - `bodeganube-avisos-venta-dlq` recibe solo los mensajes que agotaron sus reintentos por un fallo técnico. La falta de stock es un resultado de negocio y no usa la DLQ.
@@ -467,6 +472,7 @@ Comercio / Operario ──► API Gateway (JWT Authorizer, pendiente) ──► 
 | `messaging.tf` | Colas SQS y DLQ con su `redrive_policy` |
 | `lambda.tf` | Lambda `java21` y trigger SQS |
 | `api.tf` | API Gateway HTTP, integración SQS y ruta `POST /webhook/ventas` |
+| `authorizer.tf` | Lambda authorizer (Python) y rutas `/api/v1/...` hacia los microservicios con su rol permitido |
 | `outputs.tf` | URLs de las colas, nombre de la Lambda y URL del webhook |
 
 **Uso:**
@@ -483,7 +489,8 @@ Requiere credenciales de AWS Academy configuradas y el JAR de la Lambda generado
 
 ### Documentación relacionada
 
-- Diagrama de arquitectura: [`docs/diagrama/BodegaNube_Arquitectura.puml`](https://github.com/BodegaNube-Java/docs/blob/main/diagrama/BodegaNube_Arquitectura.puml)
+- Diagrama de arquitectura actualizado: [`diagrama/BodegaNube_Arquitectura.png`](./diagrama/BodegaNube_Arquitectura.png) (fuente draw.io en la misma carpeta)
+- Diagramas anteriores (PlantUML): [`docs/diagrama`](https://github.com/BodegaNube-Java/docs/tree/main/diagrama)
 - README y `openapi.yaml` de cada microservicio, en sus repositorios.
 
 ## 13. Infraestructura como código en CI/CD

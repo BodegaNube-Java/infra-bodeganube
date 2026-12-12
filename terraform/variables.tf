@@ -41,3 +41,8 @@ variable "max_reintentos_sqs" {
 variable "ms_picking_url" {
   type = string
 }
+
+variable "ms_auth_url" {
+  description = "URL base de ms-auth. El API Gateway enruta login y registro, y el authorizer valida tokens con GET /api/v1/auth/me."
+  type        = string
+}
