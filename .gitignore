@@ -1,1 +1,8 @@
 .env
+
+# Terraform: estado, plugins, variables con datos reales y artefactos generados
+terraform/.terraform/
+terraform/*.tfstate*
+terraform/terraform.tfvars
+terraform/*_override.tf
+terraform/build/
